@@ -19,7 +19,8 @@ The web console exposes exactly the requested flow:
 
 Routes:
 - `GET /` — customer list page.
-- `POST /contact` — triggers direct outreach for selected customer.
+- `GET /customers` — customer list alias to avoid not-found confusion.
+- `POST /contact` — triggers direct outreach for selected customer (returns clear 400 errors for unknown customers).
 
 Run locally:
 

@@ -37,6 +37,7 @@ class WebsiteController:
         return (
             "<html><body>"
             "<h1>Customer Communication Console</h1>"
+            "<p>Endpoints: <a href='/'>/</a> and <a href='/customers'>/customers</a></p>"
             "<table border='1'>"
             "<thead><tr><th>ID</th><th>Name</th><th>Lang</th><th>Email</th><th>Phone</th><th>Action</th></tr></thead>"
             f"<tbody>{table_rows}</tbody>"
@@ -59,7 +60,7 @@ class WebsiteController:
         method = environ.get("REQUEST_METHOD", "GET")
         path = environ.get("PATH_INFO", "/")
 
-        if method == "GET" and path == "/":
+        if method == "GET" and path in {"/", "/customers", "/customers/"}:
             body = self.list_customers_page().encode("utf-8")
             start_response("200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body)))])
             return [body]
@@ -74,19 +75,34 @@ class WebsiteController:
             customer_id = form.get("customer_id", [""])[0]
             topic = form.get("topic", ["service update"])[0]
             objective = form.get("objective", ["provide a personalized proactive update"])[0]
-            result = self.contact_customer(customer_id=customer_id, topic=topic, objective=objective)
+            try:
+                result = self.contact_customer(customer_id=customer_id, topic=topic, objective=objective)
+            except ValueError as exc:
+                body = (
+                    "<html><body>"
+                    "<h2>Unable to contact customer</h2>"
+                    f"<p>{escape(str(exc))}</p>"
+                    "<a href='/customers'>Back to customers</a>"
+                    "</body></html>"
+                ).encode("utf-8")
+                start_response(
+                    "400 Bad Request",
+                    [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body)))],
+                )
+                return [body]
+
             body = (
                 "<html><body>"
                 f"<p>Contacted {escape(customer_id)} via {escape(result['channel'])}.</p>"
                 f"<p>Delivery ID: {escape(result['delivery_id'])}</p>"
-                "<a href='/'>Back to customers</a>"
+                "<a href='/customers'>Back to customers</a>"
                 "</body></html>"
             ).encode("utf-8")
             start_response("200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body)))])
             return [body]
 
-        body = b"Not Found"
-        start_response("404 Not Found", [("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(body)))])
+        body = b"<html><body><h2>Not Found</h2><a href='/customers'>Go to customer list</a></body></html>"
+        start_response("404 Not Found", [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body)))])
         return [body]
 
     def _find_customer(self, customer_id: str) -> CustomerProfile:

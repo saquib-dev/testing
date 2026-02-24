@@ -15,6 +15,12 @@ def _start_response_collector(status_holder, headers_holder):
     return start_response
 
 
+def _request(controller: WebsiteController, environ: dict) -> tuple[str, str]:
+    status, headers = [], []
+    body = b"".join(controller.wsgi_app(environ, _start_response_collector(status, headers))).decode("utf-8")
+    return status[0], body
+
+
 def test_customer_list_page_renders_customer_rows_and_action_button():
     agent = AutonomousCommunicationAgent(
         channels={"voice": VoiceCallChannel(), "email": EmailChannel()},
@@ -34,18 +40,43 @@ def test_customer_list_page_renders_customer_rows_and_action_button():
         ],
     )
 
-    status, headers = [], []
-    body = b"".join(
-        controller.wsgi_app(
-            {"REQUEST_METHOD": "GET", "PATH_INFO": "/", "wsgi.input": BytesIO(b""), "CONTENT_LENGTH": "0"},
-            _start_response_collector(status, headers),
-        )
-    ).decode("utf-8")
+    status, body = _request(
+        controller,
+        {"REQUEST_METHOD": "GET", "PATH_INFO": "/", "wsgi.input": BytesIO(b""), "CONTENT_LENGTH": "0"},
+    )
 
-    assert status[0].startswith("200")
+    assert status.startswith("200")
     assert "Customer Communication Console" in body
     assert "Contact directly" in body
     assert "Ava" in body
+
+
+def test_customers_alias_route_is_supported_to_avoid_not_found():
+    agent = AutonomousCommunicationAgent(
+        channels={"voice": VoiceCallChannel(), "email": EmailChannel()},
+        crm=InMemoryCRMConnector(),
+        ticketing=InMemoryTicketingConnector(),
+    )
+    controller = WebsiteController(
+        agent=agent,
+        customers=[
+            CustomerProfile(
+                customer_id="C-3",
+                full_name="Mina",
+                preferred_language="en",
+                phone_number="+15550003",
+                email="mina@example.com",
+            )
+        ],
+    )
+
+    status, body = _request(
+        controller,
+        {"REQUEST_METHOD": "GET", "PATH_INFO": "/customers", "wsgi.input": BytesIO(b""), "CONTENT_LENGTH": "0"},
+    )
+
+    assert status.startswith("200")
+    assert "Mina" in body
 
 
 def test_contact_endpoint_triggers_direct_outreach():
@@ -72,21 +103,44 @@ def test_contact_endpoint_triggers_direct_outreach():
     )
 
     payload = b"customer_id=C-2&topic=outage&objective=provide+status"
-    status, headers = [], []
-    body = b"".join(
-        controller.wsgi_app(
-            {
-                "REQUEST_METHOD": "POST",
-                "PATH_INFO": "/contact",
-                "wsgi.input": BytesIO(payload),
-                "CONTENT_LENGTH": str(len(payload)),
-            },
-            _start_response_collector(status, headers),
-        )
-    ).decode("utf-8")
+    status, body = _request(
+        controller,
+        {
+            "REQUEST_METHOD": "POST",
+            "PATH_INFO": "/contact",
+            "wsgi.input": BytesIO(payload),
+            "CONTENT_LENGTH": str(len(payload)),
+        },
+    )
 
-    assert status[0].startswith("200")
+    assert status.startswith("200")
     assert "Contacted C-2 via voice" in body
     assert len(voice.call_logs) == 1
     assert len(crm.interactions) == 1
     assert len(ticketing.tickets) == 1
+
+
+def test_contact_endpoint_returns_useful_error_for_unknown_customer():
+    controller = WebsiteController(
+        agent=AutonomousCommunicationAgent(
+            channels={"voice": VoiceCallChannel(), "email": EmailChannel()},
+            crm=InMemoryCRMConnector(),
+            ticketing=InMemoryTicketingConnector(),
+        ),
+        customers=[],
+    )
+
+    payload = b"customer_id=missing"
+    status, body = _request(
+        controller,
+        {
+            "REQUEST_METHOD": "POST",
+            "PATH_INFO": "/contact",
+            "wsgi.input": BytesIO(payload),
+            "CONTENT_LENGTH": str(len(payload)),
+        },
+    )
+
+    assert status.startswith("400")
+    assert "Unable to contact customer" in body
+    assert "Unknown customer id" in body
